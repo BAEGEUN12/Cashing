@@ -1562,17 +1562,6 @@ grep '^dl1.miss_rate' ../results/*.txt
 
 <a name="references"></a>
 
-## 참고자료
 
-1.  Computer Architecture, Fall 2026, *Performance Analysis of Cache
-    Memory using SimpleScalar: Term Project Reference Manual*, pp. 2–24. (과제 평가 기준 및 캐시 설정 방법)
-2.  Todd M. Austin, [SimpleScalar 3.0 Official
-    Repository](https://github.com/toddmaustin/simplesim-3.0).
-3.  [SimpleScalar
-    `sim-cache.c`](https://github.com/toddmaustin/simplesim-3.0/blob/master/sim-cache.c).
-4.  [SimpleScalar
-    `cache.c`](https://github.com/toddmaustin/simplesim-3.0/blob/master/cache.c).
-5.  [SimpleScalar
-    `cache.h`](https://github.com/toddmaustin/simplesim-3.0/blob/master/cache.h).
-6.  기존 실험 결과: `SimpleScalar_Term_Project_Final.md`, `results_summary.csv` 및 기존 터미널 출력 기록(`붙여넣은 텍스트(1).txt`).
-7.  추가 실험 결과: 2026년 12월 11일 제공된 MRU 컴파일 로그, `grep -n MRU cache.c cache.h` 출력, `gzip_mru.txt` 및 `mcf_mru.txt`의 통계 발췌.
+
+
