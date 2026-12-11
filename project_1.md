@@ -520,8 +520,8 @@ Gzip은 캐시 용량이 8 KiB에서 32 KiB로 증가함에 따라 미스율이 
 |   64 B    |      5.62       |     29.36 |      4.10      |    30.91 |
 
 <figure>
-<img src="figures/02_blocksize_l1d_miss.png"
-alt="그림 2. 블록 크기에 따른 L1D 미스율" />
+<img width="1105" height="650" alt="image" src="https://github.com/user-attachments/assets/3cddc7d2-62ef-4c5b-b941-70438396e5bb" />
+
 <figcaption aria-hidden="true">그림 2. 블록 크기에 따른 L1D
 미스율</figcaption>
 </figure>
@@ -557,8 +557,8 @@ L1D 미스율을 보였지만, 이를 모든 프로그램에 일반화할 수는
 |   64 B    |        53.95        |       49.84        |
 
 <figure>
-<img src="figures/05_blocksize_l2d_local_miss.png"
-alt="그림 3. 블록 크기에 따른 L2D 지역 미스율" />
+<img width="1104" height="657" alt="image" src="https://github.com/user-attachments/assets/44feb302-158b-4f34-b931-2aea140f4a61" />
+
 <figcaption aria-hidden="true">그림 3. 블록 크기에 따른 L2D 지역
 미스율</figcaption>
 </figure>
@@ -591,8 +591,8 @@ DL1 Writeback Data Volume (Byte) = DL1 writebacks × block size
 |   64 B    |     1,480,422     |      94.75       |    3,078,812     |     197.04      |
 
 <figure>
-<img src="figures/06_blocksize_writeback_volume.png"
-alt="그림 4. 블록 크기에 따른 DL1 writeback 데이터량" />
+<img width="1106" height="655" alt="image" src="https://github.com/user-attachments/assets/8c787996-5e13-4899-b927-d730ded7b08d" />
+
 <figcaption aria-hidden="true">그림 4. 블록 크기에 따른 DL1 writeback
 데이터량</figcaption>
 </figure>
@@ -618,8 +618,8 @@ Gzip은 16 B에서 64 B로 변경할 때 writeback 횟수는 감소했지만, �
 | 4-way  |      9.39       |     49.06 |      8.14      |    61.41 |
 
 <figure>
-<img src="figures/03_associativity_l1d_miss.png"
-alt="그림 5. 연관도에 따른 L1D 미스율" />
+<img width="1102" height="655" alt="image" src="https://github.com/user-attachments/assets/a25dde01-324d-4471-b805-d7f753cc8456" />
+
 <figcaption aria-hidden="true">그림 5. 연관도에 따른 L1D
 미스율</figcaption>
 </figure>
@@ -654,8 +654,8 @@ Random으로 변경하였다.
 | Random    |      9.52       |     49.73 |      8.19      |    61.78 |
 
 <figure>
-<img src="figures/04_replacement_l1d_miss.png"
-alt="그림 6. 교체 정책에 따른 L1D 미스율" />
+<img width="1101" height="648" alt="image" src="https://github.com/user-attachments/assets/3b916725-dfa6-40ac-b464-ea645638fe3c" />
+
 <figcaption aria-hidden="true">그림 6. 교체 정책에 따른 L1D
 미스율</figcaption>
 </figure>
@@ -862,7 +862,3 @@ grep '^dl1.miss_rate' ../results/*.txt
 
 ------------------------------------------------------------------------
 
-**제출 전 확인:** 학번과 이름을 입력하고, 실제 설치·실행 화면을 요구하는
-경우 본인이 보유한 Ubuntu 설치 및 `sim-safe` 실행 캡처를 첨부한다. 본
-보고서의 실험 결과 수치는 업로드된 터미널 로그에서 확인한 값이며,
-그래프는 해당 수치를 바탕으로 생성하였다.
