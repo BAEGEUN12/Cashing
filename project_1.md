@@ -487,8 +487,8 @@ MPKI = (4,916,985 / 100,000,000) × 1,000 = 49.17
 |  32 KiB  |      9.20       |     48.08 |      8.14      |    61.42 |
 
 <figure>
-<img src="figures/01_capacity_l1d_miss.png"
-alt="그림 1. 캐시 용량에 따른 L1D 미스율" />
+<img width="1108" height="661" alt="image" src="https://github.com/user-attachments/assets/97ef4b38-284c-450b-ad88-93a8a8857a3d" />
+
 <figcaption aria-hidden="true">그림 1. 캐시 용량에 따른 L1D
 미스율</figcaption>
 </figure>
