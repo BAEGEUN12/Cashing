@@ -764,6 +764,495 @@ MPKI, L2D 지역 미스율 및 writeback 통계를 비교하였다.
 확인하였다.
 
 ------------------------------------------------------------------------
+## 캐시의 동작 알고리즘 자체를 변경하기 위한 SimpleScalar 소스코드 수정
+# 캐시의 동작 알고리즘 자체를 변경하기 위한 SimpleScalar 소스코드 수정
+
+**추가 실험: MRU(Most Recently Used) 교체 정책 구현 및 성능 분석**\
+Computer Architecture · Fall 2026 Term Project
+
+## 1. 실험 목적
+
+기존 실험에서는 SimpleScalar에 내장된 LRU, FIFO, Random 교체 정책을 명령행 옵션으로 선택하여 캐시 성능을 비교하였다. 본 추가 실험에서는 기존 정책의 선택을 넘어 캐시의 블록 교체 로직을 직접 변경하기 위해 `cache.h`와 `cache.c`를 수정하고, 새로운 MRU(Most Recently Used) 교체 정책을 구현하였다.
+
+MRU는 캐시 세트가 가득 찬 경우 가장 최근에 접근한 블록을 교체하는 정책으로, 가장 오랫동안 접근하지 않은 블록을 교체하는 LRU와 반대되는 방식이다. 본 실험의 목적은 동일한 캐시 구성에서 교체 대상 선택 기준만 변경하였을 때 L1 데이터 캐시(L1D)의 미스율, 미스 횟수, MPKI, writeback 및 L2 데이터 캐시(L2D)의 접근 통계가 어떻게 달라지는지 분석하는 것이다.
+
+## 2. MRU 교체 알고리즘 설계
+
+| 교체 정책       | 교체 대상 선정 기준              | 옵션 |
+|:----------------|:---------------------------------|:----:|
+| LRU             | 가장 오랫동안 사용되지 않은 블록 | `l`  |
+| FIFO            | 가장 먼저 적재된 블록            | `f`  |
+| Random          | 무작위로 선택한 블록             | `r`  |
+| MRU (직접 구현) | 가장 최근에 사용된 블록          | `m`  |
+
+SimpleScalar의 캐시 세트는 블록의 순서를 관리하기 위해 `way_head`와 `way_tail`을 사용한다. LRU에서는 접근한 블록을 리스트의 앞쪽으로 이동시키고, 교체가 필요하면 뒤쪽 블록을 선택한다. MRU는 동일한 접근 순서 관리 구조를 활용하되 교체 대상의 선정 기준을 반대로 변경하였다.
+
+예를 들어 모든 블록이 유효한 2-way 캐시 세트에서 A에 가장 최근 접근하고 B에는 그보다 이전에 접근한 경우, 새로운 블록 C의 적재 시 LRU는 B를, MRU는 A를 교체한다.
+
+``` text
+교체 전:      Head (최근) [ A ] [ B ] Tail (오래전)
+LRU 적용:     Head        [ C ] [ A ] Tail    → B 교체
+MRU 적용:     Head        [ C ] [ B ] Tail    → A 교체
+```
+
+단, 세트에 유효하지 않은 블록(invalid block)이 남아 있다면 이를 먼저 사용하도록 설계하였다. 이는 초기 캐시 적재 과정에서 아직 빈 공간이 있음에도 기존 유효 블록을 불필요하게 제거하는 문제를 방지하기 위한 것이다.
+
+## 3. SimpleScalar 소스코드 수정 과정
+
+기존 SimpleScalar는 `l`, `f`, `r` 옵션으로 LRU, FIFO, Random 정책을 선택할 수 있다. 본 실험에서는 기존 정책을 삭제하거나 대체하지 않고, `m` 옵션으로 MRU를 추가 선택할 수 있도록 수정하였다. 수정 대상은 `cache.h`와 `cache.c` 두 파일이다. 특히 `cache_access()`의 victim 선택 분기와 Hit 처리 조건을 변경하여 캐시 동작 알고리즘 자체를 확장하였다.
+
+아래 수정 전·후 코드는 실험 당시 안내한 변경 내용과 사용자가 제공한 수정 위치 확인 로그를 바탕으로 재구성한 핵심 코드이다. 실제 수정 파일 전체의 diff를 확보한 것은 아니므로 전체 원본을 그대로 전사한 것으로 해석하지 않는다.
+
+### 3.1. 소스코드 위치 확인 및 편집 준비
+
+Ubuntu 가상머신의 터미널에서 SimpleScalar 설치 디렉터리로 이동한다.
+
+``` bash
+cd ~/simplescalar/simplesim-3.0
+ls -l cache.c cache.h
+```
+
+실제 수정 대상 파일의 경로는 다음과 같다.
+
+``` text
+/home/geunwong/simplescalar/simplesim-3.0/
+├── cache.h     # 교체 정책 열거형 및 캐시 자료구조 선언
+├── cache.c     # 교체 정책 선택 및 실제 캐시 접근·교체 로직
+├── sim-cache.c # 캐시 시뮬레이터의 설정 및 실행 처리
+└── Makefile    # 컴파일 및 실행 파일 생성
+```
+
+원본 복구를 위해 수정 전에 다음 백업 명령을 사용하도록 안내하였다. 백업 파일의 실제 생성 여부는 별도로 확인하지 않았다.
+
+``` bash
+cp cache.c cache.c.backup
+cp cache.h cache.h.backup
+```
+
+이후 텍스트 편집기로 파일을 열고 `Ctrl + F`를 사용하여 아래에 제시한 함수명과 조건문을 검색한 뒤 해당 부분만 수정하고 저장한다.
+
+``` bash
+gedit cache.h
+gedit cache.c
+```
+
+### 3.2. Step 1 --- 새로운 교체 정책 선언 (`cache.h`, 106행)
+
+**검색 위치:** `enum cache_policy`
+
+**수정 전 (주석 생략)**
+
+``` c
+enum cache_policy {
+  LRU,
+  Random,
+  FIFO
+};
+```
+
+**수정 후 (주석 정리)**
+
+``` c
+enum cache_policy {
+  LRU,
+  Random,
+  FIFO,
+  MRU /* replace the most recently used block in the set */
+};
+```
+
+기존 `FIFO` 뒤에 쉼표를 추가하고 `MRU`를 새로운 열거형 값으로 등록하였다. 기존 정책의 선언 순서는 유지한다. 이 단계는 MRU를 내부적으로 표현할 수 있도록 하는 자료형 수준의 수정이다. 실제 `grep` 로그에는 MRU 옆에 기존의 `replace the oldest block in the set` 주석이 남아 있었으며, 위 코드는 설명을 위해 해당 주석을 MRU의 정의에 맞게 정리한 것이다. 주석의 수정 여부는 실행 동작에 영향을 주지 않는다.
+
+### 3.3. Step 2 --- 명령행 옵션 등록 (`cache.c`, 412행)
+
+**검색 위치:** `cache_char2policy()` 함수 내부의 `case 'f': return FIFO;`
+
+**수정 전 (해당 분기 발췌)**
+
+``` c
+case 'f': return FIFO;
+```
+
+**수정 후**
+
+``` c
+case 'f': return FIFO;
+case 'm': return MRU;
+```
+
+기존 정책 변환 분기에 `case 'm': return MRU;`를 추가하였다. 이에 따라 `sim-cache`의 `-cache:dl1 dl1:256:32:2:m` 옵션에서 마지막 문자 `m`이 내부의 MRU 열거형 값으로 변환된다. 기존 `l`, `f`, `r` 옵션은 그대로 유지된다.
+
+### 3.4. Step 3 --- 정책 이름 출력 등록 (`cache.c`, 431행)
+
+**검색 위치:** `cache_config()` 함수 내부의 `cp->policy == FIFO ? "FIFO"`
+
+**수정 전 (해당 조건 발췌)**
+
+``` c
+: cp->policy == FIFO ? "FIFO"
+```
+
+**수정 후**
+
+``` c
+: cp->policy == FIFO ? "FIFO"
+: cp->policy == MRU ? "MRU"
+```
+
+캐시 설정을 문자열로 출력하는 조건식에 MRU를 추가하였다. 이는 정책 이름을 출력할 때 새로운 열거형 값을 인식하도록 하는 수정이며, 실제 블록 교체 로직은 다음 단계에서 구현한다. 제공된 벤치마크 통계 발췌에는 `MRU` 정책명 출력 줄이 포함되어 있지 않으므로, 정책명 출력 자체가 실행 로그에서 확인되었다고 단정하지 않는다.
+
+### 3.5. Step 4 --- Cache Miss 발생 시 MRU 교체 알고리즘 구현 (`cache.c`, 586행)
+
+**검색 위치:** `cache_access()` 함수 내부의 `switch (cp->policy)`
+
+기존 LRU 및 FIFO 분기는 리스트의 마지막 블록(`way_tail`)을 교체 대상으로 선택한다. LRU는 Hit 시 순서를 갱신하지만 FIFO는 Hit 시 순서를 갱신하지 않으므로 같은 위치를 선택하더라도 의미가 다르다.
+
+**수정 전 (기존 LRU/FIFO 교체 로직 발췌)**
+
+``` c
+case LRU:
+case FIFO:
+  repl = cp->sets[set].way_tail;
+  update_way_list(&cp->sets[set], repl, Head);
+  break;
+```
+
+**수정 후 --- 기존 분기를 유지하고 `default:` 앞에 다음 분기를 추가**
+
+``` c
+case MRU:
+  {
+    /* Search for an invalid block first. */
+    for (repl = cp->sets[set].way_head;
+         repl;
+         repl = repl->way_next)
+      {
+        if (!(repl->status & CACHE_BLK_VALID))
+          break;
+      }
+
+    /* If the set is full, select the most recently used block. */
+    if (!repl)
+      repl = cp->sets[set].way_head;
+
+    /* Move the selected block to the head of the list. */
+    update_way_list(&cp->sets[set], repl, Head);
+  }
+  break;
+```
+
+이 부분은 단순히 교체 정책 옵션을 추가하는 것이 아니라 실제 victim 선정 기준을 변경하는 핵심 구현이다. 각 코드의 역할은 다음과 같다.
+
+| 코드                                | 동작 및 수정 이유                                                |
+|:-------------------------|:--------------------------------------------|
+| `cp->sets[set].way_head`            | 현재 세트의 가장 최근 사용 위치에서 탐색을 시작한다.             |
+| `repl = repl->way_next`             | 같은 세트의 다음 블록으로 이동한다.                              |
+| `!(repl->status & CACHE_BLK_VALID)` | 유효 비트가 설정되지 않은 빈 블록인지 확인한다.                  |
+| `if (!repl)`                        | 빈 블록을 찾지 못한 경우, 즉 세트가 모두 유효한 경우를 판별한다. |
+| `repl = cp->sets[set].way_head`     | 세트가 가득 찼을 때 가장 최근 사용 블록을 victim으로 선정한다.   |
+| `update_way_list(..., Head)`        | 새로 적재될 블록을 최신 사용 위치로 이동시킨다.                  |
+
+빈 블록이 남아 있으면 이를 우선 사용하고, 모든 블록이 유효할 때만 MRU 기준으로 기존 블록을 제거한다. 이후 dirty block writeback, 새 블록 적재 및 통계 갱신은 기존 공통 캐시 처리 로직을 그대로 사용한다. 따라서 기존 캐시 구조를 유지하면서 교체 대상 선택 알고리즘을 확장한 것이다.
+
+### 3.6. Step 5 --- Cache Hit 발생 시 최근 사용 순서 갱신 (`cache.c`, 691행)
+
+**검색 위치:** `if (blk->way_prev && cp->policy == LRU)`
+
+**수정 전**
+
+``` c
+if (blk->way_prev && cp->policy == LRU)
+  {
+    /* move this block to head of the way (MRU) list */
+    update_way_list(&cp->sets[set], blk, Head);
+  }
+```
+
+**수정 후**
+
+``` c
+if (blk->way_prev &&
+    (cp->policy == LRU || cp->policy == MRU))
+  {
+    /* move this block to head of the way (MRU) list */
+    update_way_list(&cp->sets[set], blk, Head);
+  }
+```
+
+기존에는 LRU 정책에서만 Hit가 발생한 블록의 사용 순서를 갱신하였다. 수정 후에는 MRU에서도 같은 갱신 로직을 수행한다. `blk->way_prev`는 해당 블록이 리스트의 맨 앞에 있지 않은지를 확인하는 조건이다. 이미 맨 앞에 있다면 이동할 필요가 없다.
+
+이 변경은 MRU의 정확한 구현에 필수적이다. Miss 시 `way_head`를 교체하도록 변경하더라도 Hit 발생 시 순서를 갱신하지 않으면 가장 최근에 적재된 블록과 가장 최근에 접근한 블록이 서로 달라질 수 있기 때문이다.
+
+### 3.7. 수정된 알고리즘의 동작 흐름
+
+``` text
+메모리 접근
+    |
+    v
+대상 세트에서 태그 비교
+    |
+    +-- Hit --> 접근한 블록을 way_head로 이동 (필요한 경우)
+    |
+    +-- Miss --> 빈 블록 존재 여부 검사
+                     |
+                     +-- 존재 --> 빈 블록 선택
+                     |
+                     +-- 없음 --> way_head를 victim으로 선택
+                                      |
+                                      v
+                              dirty이면 writeback
+                     |
+                     v
+              새 블록 적재 및 최신 위치 유지
+```
+
+위 흐름은 알고리즘의 개념적 순서를 나타낸다. 실제 소스에서는 선택된 블록의 리스트 위치 갱신이 공통 writeback·적재 처리보다 먼저 수행된다.
+
+동일한 세트에 매핑되는 A, B, C 블록과 초기 상태가 비어 있는 2-way 캐시를 가정하면, 다음과 같이 LRU와 MRU의 차이를 설명할 수 있다. 표의 블록 순서는 Head에서 Tail 방향이다.
+
+| 접근 순서 | LRU 상태   | MRU 상태   | 설명                       |
+|:----------|:-----------|:-----------|:---------------------------|
+| A         | A, 빈 블록 | A, 빈 블록 | 빈 블록에 A 적재           |
+| B         | B, A       | B, A       | 빈 블록에 B 적재           |
+| A         | A, B       | A, B       | Hit로 A가 최신 위치로 이동 |
+| C         | C, A       | C, B       | LRU는 B, MRU는 A를 제거    |
+
+이 표는 수정한 알고리즘의 기대 동작을 설명하기 위한 예시이며, 실제로 별도의 주소 참조열 단위 테스트를 실행한 결과는 아니다.
+
+### 3.8. 수정된 소스코드 재컴파일
+
+파일을 저장한 후 터미널에서 다음 명령을 실행하였다.
+
+``` bash
+cd ~/simplescalar/simplesim-3.0
+make clean
+make
+```
+
+`make clean`으로 기존 오브젝트 파일 및 실행 파일을 정리하고, `make`를 실행하여 수정된 `cache.c`를 다시 컴파일하고 새로운 `sim-cache` 실행 파일을 생성하였다. 실제 컴파일 로그의 주요 부분은 다음과 같다(중간 출력 생략).
+
+``` text
+gcc `./sysprobe -flags` -DDEBUG -O0 -g -Wall   -c sim-cache.c
+gcc `./sysprobe -flags` -DDEBUG -O0 -g -Wall   -c cache.c
+...
+gcc -o sim-outorder `./sysprobe -flags` -DDEBUG -O0 -g -Wall   sim-outorder.o cache.o bpred.o resource.o ptrace.o main.o syscall.o memory.o regs.o loader.o endian.o dlite.o symbol.o eval.o options.o stats.o eio.o range.o misc.o machine.o libexo/libexo.a `./sysprobe -libs` -lm
+my work is done here...
+```
+
+컴파일 과정에서 자료형 및 미사용 변수 관련 경고가 출력되었으나, 제공된 로그에서는 빌드 중단 오류가 나타나지 않았으며 최종 완료 메시지가 출력되었다. 이후 수정된 `sim-cache`에서 두 벤치마크의 실행 결과를 확보하였다.
+
+### 3.9. 수정 위치 및 적용 여부 확인
+
+다음 명령으로 MRU 관련 소스코드가 추가된 위치를 확인하였다.
+
+``` bash
+grep -n MRU cache.c cache.h
+```
+
+**실제 터미널 출력**
+
+``` text
+cache.c:412:  case 'm': return MRU;
+cache.c:431:      : cp->policy == MRU ? "MRU"
+cache.c:586:    case MRU:
+cache.c:691:    (cp->policy == LRU || cp->policy == MRU))
+cache.c:693:      /* move this block to head of the way (MRU) list */
+cache.h:106:  MRU    /* replace the oldest block in the set */
+```
+
+| 수정 파일 | 확인 위치 | 변경 내용                                |
+|:----------|:----------|:-----------------------------------------|
+| `cache.h` | 106행     | MRU 정책 선언                            |
+| `cache.c` | 412행     | `m` 옵션을 MRU로 변환                    |
+| `cache.c` | 431행     | MRU 정책 이름 출력 분기 추가             |
+| `cache.c` | 586행     | MRU 교체 알고리즘 분기 추가              |
+| `cache.c` | 691행     | Hit 발생 시 MRU 사용 순서 갱신 조건 추가 |
+
+693행은 기존 리스트 갱신 로직에 포함된 주석이다. `grep` 결과는 수정 위치의 존재를 확인하는 증거이며, 전체 구현의 정확성을 증명하는 단위 테스트를 대신하지는 않는다.
+
+원본 백업 파일이 실제로 남아 있다면 다음 명령으로 전체 변경 내역을 추가 확보할 수 있다. 아래 명령은 재현 및 제출 증빙을 위한 제안이며, 본 보고서 작성 시 실제 diff 결과를 확인한 것은 아니다.
+
+``` bash
+diff -u cache.h.backup cache.h
+diff -u cache.c.backup cache.c
+```
+
+이후 L1D 옵션의 마지막 문자를 `l`에서 `m`으로 변경하고 gzip 및 mcf 실험을 각각 실행하였다. 구체적인 명령과 측정 결과는 다음 절에 제시한다.
+
+## 4. 실험 환경 및 조건
+
+| 항목           | 설정                                        |
+|:---------------|:--------------------------------------------|
+| 시뮬레이터     | SimpleScalar 3.0, Alpha target, `sim-cache` |
+| 실행 환경      | VMware Workstation / Ubuntu 22.04           |
+| 벤치마크       | gzip, mcf                                   |
+| 실행 명령어 수 | 각 100,000,000개                            |
+| L1I            | `il1:128:64:1:l` (8 KiB)                    |
+| L2I            | `il2:128:64:4:l` (32 KiB)                   |
+| L2D            | `dl2:1024:64:2:l` (128 KiB)                 |
+| L1D            | 256 sets × 32 B × 2-way = 16 KiB            |
+| 변경 변수      | L1D 교체 정책: LRU → MRU                    |
+| MRU 실행 시드  | 1                                           |
+
+기존 LRU 기준 실험과 동일한 캐시 용량, 블록 크기, 연관도 및 벤치마크 입력을 사용하였다. L1D의 교체 정책만 변경하여 교체 알고리즘의 영향을 비교하였다. 기존 18회 실험에 MRU 2회 실험을 추가하였으므로 본 프로젝트의 주요 비교 실험은 총 20회이다(예비 실행 제외).
+
+### 4.1. 실험 재현 명령어
+
+``` bash
+cd ~/simplescalar/simplesim-3.0
+mkdir -p ~/simplescalar/results
+
+# gzip
+./sim-cache \
+  -seed 1 \
+  -max:inst 100000000 \
+  -cache:il1 il1:128:64:1:l \
+  -cache:il2 il2:128:64:4:l \
+  -cache:dl1 dl1:256:32:2:m \
+  -cache:dl2 dl2:1024:64:2:l \
+  ../benchmark/gzip/gzip00.peak.ev6 \
+  ../benchmark/gzip/input.combined 60 \
+  > ~/simplescalar/results/gzip_mru.txt 2>&1
+
+# mcf
+./sim-cache \
+  -seed 1 \
+  -max:inst 100000000 \
+  -cache:il1 il1:128:64:1:l \
+  -cache:il2 il2:128:64:4:l \
+  -cache:dl1 dl1:256:32:2:m \
+  -cache:dl2 dl2:1024:64:2:l \
+  ../benchmark/mcf/mcf00.peak.ev6 \
+  ../benchmark/mcf/inp.in \
+  > ~/simplescalar/results/mcf_mru.txt 2>&1
+```
+
+### 4.2. 결과 추출 및 확인
+
+실행 결과는 `~/simplescalar/results/gzip_mru.txt`와 `~/simplescalar/results/mcf_mru.txt`에 저장하였다. 다음 명령을 사용하여 실행 명령어 수, 캐시 접근·미스·교체·writeback 통계와 오류 메시지 여부를 확인하였다.
+
+``` bash
+for b in gzip mcf; do
+    echo "===== $b MRU ====="
+    grep -E 'MRU|fatal:|panic:|^sim_num_insn |^dl1\.(accesses|hits|misses|miss_rate|replacements|writebacks) |^dl2\.(accesses|misses|miss_rate) ' \
+    ~/simplescalar/results/${b}_mru.txt
+done
+```
+
+제공된 결과에서 두 벤치마크 모두 `sim_num_insn = 100000000`을 기록하였고, 발췌된 출력에는 `fatal:` 또는 `panic:` 메시지가 나타나지 않았다. 상세 수치는 다음 절에서 분석한다.
+
+## 5. 실험 결과
+
+### 5.1. MRU 실측 통계
+
+| 측정 항목           |        gzip |         mcf |
+|:--------------------|------------:|------------:|
+| 실행 명령어 수      | 100,000,000 | 100,000,000 |
+| L1D Accesses        |  52,241,150 |  75,434,983 |
+| L1D Hits            |  47,024,514 |  69,080,553 |
+| L1D Misses          |   5,216,636 |   6,354,430 |
+| L1D Miss Rate       |       9.99% |       8.42% |
+| L1D Replacements    |   5,216,124 |   6,353,918 |
+| L1D Writebacks      |   2,648,859 |   6,229,021 |
+| L1D MPKI            |       52.17 |       63.54 |
+| L2D Accesses        |   7,865,495 |  12,583,451 |
+| L2D Misses          |   2,384,302 |   3,074,605 |
+| L2D Local Miss Rate |      30.31% |      24.43% |
+| L2D MPKI            |       23.84 |       30.75 |
+
+미스율은 `Misses / Accesses × 100`으로 계산하며, MPKI(Misses Per Kilo Instructions)는 `Misses / 실행 명령어 수 × 1,000`으로 계산하였다. 표의 비율은 소수점 둘째 자리까지 표시하였다.
+
+두 벤치마크에서 `Hits + Misses = Accesses`가 성립하고 실행 명령어 수가 설정값과 일치하였다. 또한 두 경우 모두 `L1D Misses - L1D Replacements = 512`이며, 이는 L1D의 전체 블록 수(256 sets × 2 ways)와 일치한다. 이 결과는 빈 블록을 먼저 채우는 구현과 일관된다. 다만 집계 통계만으로 모든 개별 교체가 MRU 정의에 맞게 이루어졌음을 완전히 증명할 수는 없다.
+
+### 5.2. 기존 교체 정책과의 비교
+
+| 교체 정책 | gzip L1D 미스율 | gzip MPKI | mcf L1D 미스율 |  mcf MPKI |
+|:----------|:---------------:|----------:|:--------------:|----------:|
+| LRU       |      9.41%      |     49.17 |     8.15%      |     61.52 |
+| FIFO      |      9.50%      |     49.64 |     8.18%      |     61.68 |
+| Random    |      9.52%      |     49.73 |     8.19%      |     61.78 |
+| **MRU**   |    **9.99%**    | **52.17** |   **8.42%**    | **63.54** |
+
+두 벤치마크에서 모두 LRU가 가장 낮은 L1D 미스율을 기록하였으며, FIFO, Random, MRU 순으로 미스율이 증가하였다. MRU는 기존 세 정책보다 많은 미스를 발생시켰다.
+
+### 5.3. LRU 대비 MRU의 변화량
+
+| 지표                |  gzip LRU |  gzip MRU |   mcf LRU |   mcf MRU |
+|:--------------------|----------:|----------:|----------:|----------:|
+| L1D Misses          | 4,916,985 | 5,216,636 | 6,151,543 | 6,354,430 |
+| L1D Writebacks      | 2,504,585 | 2,648,859 | 6,143,228 | 6,229,021 |
+| L2D Local Miss Rate |    32.17% |    30.31% |    25.03% |    24.43% |
+
+| 변화량 (MRU − LRU)            |     gzip |      mcf |
+|:------------------------------|---------:|---------:|
+| L1D 미스율 차이 (표시값 기준) |  +0.58%p |  +0.27%p |
+| L1D 미스 횟수 증가            | +299,651 | +202,887 |
+| L1D 미스 횟수 상대 증가율     |   +6.09% |   +3.30% |
+| L1D Writeback 증가            | +144,274 |  +85,793 |
+| L1D Writeback 상대 증가율     |   +5.76% |   +1.40% |
+| L2D 지역 미스율 차이          |  −1.86%p |  −0.60%p |
+
+상대 증가율은 `(MRU 측정값 - LRU 측정값) / LRU 측정값 × 100`으로 산출하였다. 미스율 차이는 표시된 비율을 기준으로 계산하였으므로 원시 접근 횟수에서 직접 계산한 값과 반올림 차이가 있을 수 있다.
+
+## 6. 결과 분석 및 고찰
+
+### 6.1. 시간적 지역성과 교체 정책의 관계
+
+MRU에서 L1D 미스가 증가한 원인으로 시간적 지역성(Temporal Locality)을 고려할 수 있다. 시간적 지역성이란 최근에 참조한 데이터가 가까운 미래에 다시 참조될 가능성이 높은 특성을 의미한다. LRU는 이러한 데이터가 캐시에 유지되도록 하지만, MRU는 세트가 가득 찬 경우 가장 최근에 사용한 블록을 제거한다. 따라서 최근에 참조한 블록이 다시 필요해지는 접근 패턴에서는 MRU가 추가 미스를 유발할 수 있다.
+
+실험 결과 gzip에서는 MRU 적용 시 LRU보다 미스 횟수가 299,651회(6.09%) 증가하였으며, mcf에서는 202,887회(3.30%) 증가하였다. 두 프로그램 모두 LRU가 더 낮은 미스율을 기록했다는 점은 최근 사용 블록을 유지하는 전략이 본 실험의 접근 패턴에 더 적합했음을 시사한다.
+
+다만 실제 메모리 주소 참조 순서나 재사용 거리(reuse distance)를 별도로 측정하지 않았으므로, 시간적 지역성은 관측 결과와 일관되는 원인 해석이지 직접 측정하여 입증한 특성은 아니다. MRU가 모든 프로그램에서 LRU보다 불리하다는 결론 역시 도출할 수 없다.
+
+### 6.2. 벤치마크에 따른 영향 차이
+
+데이터 압축 프로그램인 gzip과 조합 최적화 프로그램인 mcf는 서로 다른 데이터 접근 패턴을 갖는다. 동일한 캐시 구성에서 MRU로 변경했을 때 gzip의 미스 횟수 증가율(6.09%)이 mcf(3.30%)보다 크게 나타났다. 이는 교체 정책의 변경 효과가 프로그램의 메모리 접근 특성에 따라 달라질 수 있음을 보여준다.
+
+또한 MRU에서 mcf의 L1D 미스율(8.42%)은 gzip(9.99%)보다 낮지만, 절대 미스 횟수(6,354,430회)는 gzip(5,216,636회)보다 많다. 동일한 1억 개의 명령어를 실행했음에도 mcf의 L1D 접근 횟수가 75,434,983회로 gzip의 52,241,150회보다 많기 때문이다. MPKI에서도 mcf가 63.54로 gzip의 52.17보다 높다. 따라서 미스율과 절대 미스 횟수, MPKI를 함께 비교해야 한다.
+
+### 6.3. Writeback 증가와 하위 계층의 접근 부담
+
+MRU 적용 시 gzip의 L1D writeback은 144,274회, mcf는 85,793회 증가하였다. Write-back 캐시에서 수정된(dirty) 블록을 교체하면 하위 계층으로 데이터를 기록해야 한다. MRU로 인해 교체되는 블록의 선택이 달라지고 미스 및 교체가 증가하면서 writeback 횟수도 증가한 것으로 해석할 수 있다.
+
+L1D 블록 크기가 32 B로 동일하므로, `writebacks × 32 B`로 환산한 L1D writeback 데이터량은 gzip에서 약 80.15 MB에서 84.76 MB로, mcf에서 약 196.58 MB에서 199.33 MB로 증가하였다(1 MB = 1,000,000 B). 이는 블록 단위 writeback 데이터량의 추정치이며, 전체 메모리 트래픽이나 DRAM에 직접 기록된 데이터량을 의미하지 않는다.
+
+### 6.4. L2D 지역 미스율의 해석
+
+MRU 적용 후 L1D 미스율은 증가했지만 L2D 지역 미스율은 gzip에서 32.17% → 30.31%, mcf에서 25.03% → 24.43%로 감소하였다. L2D 지역 미스율의 분모는 L2D 접근 횟수이므로 L1D의 미스율과 직접 비교할 수 없다. L1D 교체 정책이 바뀌면 L2D에 전달되는 미스 및 writeback 요청의 횟수와 순서가 달라지기 때문이다.
+
+특히 gzip의 기존 기준 실험 원시 로그와 MRU 로그를 비교하면 다음과 같다.
+
+| gzip L2D 지표   |       LRU |       MRU |      변화량       |
+|:----------------|----------:|----------:|:-----------------:|
+| Accesses        | 7,421,570 | 7,865,495 | +443,925 (+5.98%) |
+| Misses          | 2,387,705 | 2,384,302 |  −3,403 (−0.14%)  |
+| Local Miss Rate |    32.17% |    30.31% |      −1.86%p      |
+| MPKI            |     23.88 |     23.84 |       −0.04       |
+
+gzip에서는 L2D 접근 횟수가 증가한 반면 절대 미스 횟수는 거의 동일한 수준에서 소폭 감소하였다. 즉, 지역 미스율 감소가 하위 캐시 접근 부담의 감소를 뜻하지는 않는다. mcf의 기존 LRU 결과는 확보된 자료에 L2D 지역 미스율만 남아 있으므로 절대 L2D 미스 및 접근 횟수의 변화는 단정하지 않았다.
+
+따라서 MRU가 L2D 지역 미스율을 낮췄다는 이유만으로 전체 메모리 계층의 성능이 개선되었다고 평가할 수 없다. L1D 미스, writeback, L2D 접근 횟수 및 절대 미스 횟수를 함께 고려해야 한다.
+
+## 7. 결론 및 한계
+
+본 추가 실험에서는 SimpleScalar의 `cache.h`와 `cache.c`를 직접 수정하여 MRU 교체 정책을 구현하고, 재컴파일한 `sim-cache`에서 gzip과 mcf를 각각 1억 개 명령어까지 실행하였다. 기존 LRU, FIFO, Random과 동일한 L1D 구성에서 비교한 결과, MRU는 두 벤치마크 모두에서 가장 높은 L1D 미스율을 기록하였다. LRU 대비 미스 횟수는 gzip에서 6.09%, mcf에서 3.30% 증가하였고 writeback 횟수도 증가하였다.
+
+이 결과는 동일한 캐시 용량, 블록 크기 및 연관도에서도 교체 대상 선정 방식에 따라 캐시 성능 지표가 달라질 수 있음을 보여준다. 특히 최근 사용 블록을 유지하는 LRU가 본 실험의 두 벤치마크에서 MRU보다 유리한 L1D 미스 특성을 보였다. 기존 옵션의 단순 변경을 넘어 소스코드 수준에서 새로운 정책을 추가하고 정량적으로 비교했다는 점에서 본 실험의 의의가 있다.
+
+본 실험은 두 벤치마크의 초기 1억 개 명령어 구간과 2-way 구성에 한정된다. 컴파일 성공, 정책 관련 코드의 검색 결과, 정상적인 통계 및 빈 블록 적재와 일관되는 수치를 확인하였으나, 전체 수정 파일의 diff 검토 및 제어된 주소 참조열을 이용한 victim 선택 단위 테스트는 수행하지 않았다. 향후에는 `A, B, A, C`와 같이 동일 세트에 매핑되는 주소 참조열을 이용해 LRU는 B, MRU는 A를 교체하는지 확인하고, 연관도 및 벤치마크를 확장하여 정책별 특성을 분석할 수 있다.
+
+또한 `sim-cache`는 기능적 캐시 시뮬레이터이므로 실제 실행시간, CPI 및 사이클 단위 미스 페널티는 측정하지 않았다. 본 실험의 결론은 캐시 접근 통계에 한정되며, 전체 프로세서의 실행 성능을 평가하려면 타이밍 모델을 활용한 추가 실험이 필요하다.
+
+## 자료 및 실험 근거
+
+-   Computer Architecture, Fall 2026, *Term Project Reference Manual: Performance Analysis of Cache Memory using SimpleScalar* --- 과제 평가 기준 및 캐시 설정 방법.
+-   기존 실험 결과: `SimpleScalar_Term_Project_Final.md`, `results_summary.csv` 및 기존 터미널 출력 기록(`붙여넣은 텍스트(1).txt`).
+-   추가 실험 결과: 2026년 12월 11일 제공된 MRU 컴파일 로그, `grep -n MRU cache.c cache.h` 출력, `gzip_mru.txt` 및 `mcf_mru.txt`의 통계 발췌.
+-   SimpleScalar 3.0 소스코드: [cache.c](https://github.com/toddmaustin/simplesim-3.0/blob/master/cache.c), [cache.h](https://github.com/toddmaustin/simplesim-3.0/blob/master/cache.h).
+
+
+
+
 
 # 부록 A. 실험 재현 명령어
 
