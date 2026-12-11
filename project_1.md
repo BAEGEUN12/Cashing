@@ -1,7 +1,7 @@
 # SimpleScalar를 활용한 캐시 메모리 성능 분석
 
 **Computer Architecture · Fall 2026 Term Project**  
-**팀 구성:** 1인 1조  
+**팀 구성:** 1인 
 **학번:** 22212027  
 **이름:** 배 근 웅  
 **실험 환경:** VMware Workstation / Ubuntu 22.04 / SimpleScalar 3.0
